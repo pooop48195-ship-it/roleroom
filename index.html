@@ -27,7 +27,7 @@ header select{width:auto;max-width:44vw;padding:6px 8px;font-size:13px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}
 </style></head>
 <body><div class="app">
-<header><div class="brand"><div class="logo">R</div><div>RoleRoom<div class="small">v0.3</div></div></div><select id="worldSel" onchange="setWorld(this.value)"></select></header>
+<header><div class="brand"><div class="logo">R</div><div>RoleRoom<div class="small">v0.4</div></div></div><select id="worldSel" onchange="setWorld(this.value)"></select></header>
 <nav class="nav" id="nav">
 <button class="active" data-view="home"><span>⌂</span>Главная</button><button data-view="characters"><span>♙</span>Персонажи</button><button data-view="chats"><span>▤</span>Чаты</button><button data-view="world"><span>✧</span>Мир</button><button data-view="tools"><span>⚙</span>Инструменты</button>
 </nav>
@@ -61,6 +61,7 @@ header select{width:auto;max-width:44vw;padding:6px 8px;font-size:13px}
 <div class="card"><h2>Prompt Studio</h2><textarea id="promptText" placeholder="Общие правила для ролевых чатов..."></textarea><button class="btn secondary" style="margin-top:10px" onclick="savePrompt()">Сохранить инструкции</button><div class="small" id="promptSaved"></div></div>
 <div class="card"><h2>Справочник вселенной</h2><textarea id="loreQuestion" placeholder="Слово или имя для поиска"></textarea><button class="btn secondary" style="margin-top:10px" onclick="loreAnswer()">Найти в этом мире</button><p id="loreResult" class="muted"></p></div>
 <div class="card"><h2>Анализ поста</h2><textarea id="analysisText"></textarea><button class="btn secondary" style="margin-top:10px" onclick="analyzePost()">Проверить текст</button><p id="analysisResult" class="muted"></p></div>
+<div class="card"><h2>ИИ</h2><p class="muted">Бесплатная модель Cloudflare Workers AI. У бесплатного тарифа есть дневной лимит; платных запросов нет.</p><label><input type="checkbox" id="aiOn" style="width:auto"> Использовать ИИ в чатах</label><label>Адрес сервера ИИ</label><input id="aiUrl"><div class="row" style="margin-top:10px"><button class="btn" onclick="saveAI()">Сохранить</button><button class="btn secondary" onclick="testAI()">Проверить</button></div><div class="small" id="aiMsg"></div></div>
 <div class="card"><h2>Данные</h2><p class="muted">Резервная копия всех миров, персонажей, памяти и чатов в один файл.</p><div class="row" style="flex-wrap:wrap"><button class="btn" onclick="exportData()">Скачать копию</button><button class="btn secondary" onclick="$('importFile').click()">Загрузить копию</button></div><input type="file" id="importFile" accept=".json,application/json" class="hide" onchange="importData(this)"><div class="small" id="dataMsg"></div></div>
 </section>
 </main></div>
@@ -82,7 +83,7 @@ function migrate(){let d=L('db',null);if(d&&d.v>=3)return d;
  const ev=L('events',[]).map(e=>({id:uid(),worldId:w.id,text:e.text,date:e.date}));
  d={v:3,worlds:[w],active:w.id,chars,rels:[],memories:mem,events:ev,chats:L('chats',{}),prompt:L('prompt','')};
  try{localStorage.setItem('rr_db',JSON.stringify(d))}catch{}return d}
-let db=migrate(),chatMode='role';
+let db=migrate(),chatMode='role';db.ai=db.ai||{on:true,url:'https://roleroom-ai.pooop48195.workers.dev'};
 const wc=()=>db.chars.filter(c=>c.worldId===db.active);
 const inW=a=>a.filter(x=>x.worldId===db.active);
 const cname=id=>db.chars.find(c=>c.id===id)?.name||'Мир';
@@ -119,7 +120,16 @@ function renderCharacters(){const l=wc();$('characterList').innerHTML=l.length?l
 function renderChats(){const sel=$('chatCharacter'),old=sel.value;sel.innerHTML=opts(wc(),c=>`<option value="${c.id}">${esc(c.name)}</option>`)||'<option value="">Сначала создай персонажа</option>';if(wc().some(c=>c.id===old))sel.value=old;$('chatTitle').textContent=chatMode==='role'?'Ролевая игра':'Телефон персонажа';renderChat()}
 const chatKey=()=>chatMode+':'+$('chatCharacter').value;
 function renderChat(){const arr=db.chats[chatKey()]||[];$('messages').innerHTML=arr.map(m=>`<div class="bubble ${m.me?'me':''}">${esc(m.text)}</div>`).join('');$('messages').scrollTop=$('messages').scrollHeight}
-function sendMessage(){const val=$('messageInput').value.trim(),id=$('chatCharacter').value;if(!val||!id)return;const c=db.chars.find(x=>x.id===id),k=chatKey();db.chats[k]=db.chats[k]||[];db.chats[k].push({me:true,text:val});$('messageInput').value='';db.chats[k].push({me:false,text:`${c.name}: ${chatMode==='phone'?'Я увидел(а) твоё сообщение. Расскажи подробнее?':'Это интересно. Расскажешь подробнее?'}`});save();renderChat()}
+function sysPrompt(c){const w=db.worlds.find(x=>x.id===db.active),mem=db.memories.filter(m=>m.worldId===db.active&&(m.charId===c.id||!m.charId)).slice(-15).map(m=>`- [${TYPES[m.type]}] ${m.text}`).join('\n'),rel=inW(db.rels).filter(r=>r.a===c.id||r.b===c.id).map(r=>`- ${cname(r.a)} и ${cname(r.b)}: ${r.text}`).join('\n');
+ return `Ты играешь персонажа «${c.name}» в ролевой игре. Мир: ${w.name}. ${w.desc||''}\nХарактер: ${c.personality||'-'}\nБиография: ${c.bio||'-'}\nСтиль речи: ${c.style||'-'}\nВнешность: ${c.look||'-'}\nПривычки: ${c.habits||'-'}\nСтрахи, желания, цели: ${c.fears||'-'}\nСекреты (ты их знаешь, но не раскрывай без сюжетного основания): ${c.secrets||'-'}\nОтношения:\n${rel||'-'}\nПамять:\n${mem||'-'}\nПравила: отвечай только как персонаж, по-русски, 2-5 предложений; не управляй действиями собеседника; не выходи из роли; не знай того, чего персонаж знать не может.${chatMode==='phone'?' Это переписка в телефоне: пиши как короткие сообщения.':''}\n${db.prompt||''}`}
+async function sendMessage(){const val=$('messageInput').value.trim(),id=$('chatCharacter').value;if(!val||!id)return;const c=db.chars.find(x=>x.id===id),k=chatKey();db.chats[k]=db.chats[k]||[];db.chats[k].push({me:true,text:val});$('messageInput').value='';save();
+ let reply=null;
+ if(db.ai.on&&db.ai.url){db.chats[k].push({me:false,text:'…'});renderChat();
+  try{const hist=db.chats[k].slice(0,-1).slice(-12).map(m=>({role:m.me?'user':'assistant',content:m.text})),r=await fetch(db.ai.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({system:sysPrompt(c),messages:hist})}),j=await r.json();if(!j.reply)throw 0;reply=j.reply.trim()}catch{reply=null}
+  db.chats[k].pop()}
+ db.chats[k].push({me:false,text:reply?`${c.name}: ${reply}`:`${c.name}: Это интересно. Расскажешь подробнее? (ИИ недоступен, это демо-ответ)`});save();renderChat()}
+function saveAI(){db.ai={on:$('aiOn').checked,url:$('aiUrl').value.trim()};save();$('aiMsg').textContent='Сохранено.'}
+async function testAI(){saveAI();$('aiMsg').textContent='Проверяю…';try{const r=await fetch(db.ai.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({system:'Отвечай одним коротким словом.',messages:[{role:'user',content:'Привет'}]})}),j=await r.json();$('aiMsg').textContent=j.reply?'Работает: '+j.reply:'Ошибка: '+(j.error||'нет ответа')}catch{$('aiMsg').textContent='Не удалось связаться с сервером ИИ.'}}
 function rememberLast(){const id=$('chatCharacter').value,arr=db.chats[chatKey()]||[];if(!arr.length)return alert('В чате пока нет сообщений.');db.memories.push({id:uid(),worldId:db.active,charId:id,type:'memory',text:arr[arr.length-1].text,source:'чат',date:now(),conf:'high'});save();refresh();alert('Добавлено в память.')}
 function addEvent(){const t=$('eventText').value.trim();if(!t)return;db.events.push({id:uid(),worldId:db.active,text:t,date:now()});$('eventText').value='';save();refresh()}
 function renderEvents(){const e=inW(db.events).slice().reverse();$('eventList').innerHTML=e.length?e.map(x=>`<div class="listitem row between"><div>${esc(x.text)}<div class="small">${x.date}</div></div><button class="btn ghost" onclick="delEvent('${x.id}')">✕</button></div>`).join(''):'<div class="empty">Хроника пока пуста.</div>'}
@@ -140,8 +150,8 @@ function loreAnswer(){const ws=$('loreQuestion').value.toLowerCase().split(/\s+/
  const f=src.filter(s=>ws.some(w=>s.toLowerCase().includes(w)));$('loreResult').textContent=f.length?f.join(' • '):'Совпадений в этом мире нет. Секреты в поиск не попадают.'}
 function analyzePost(){const t=$('analysisText').value.trim();if(!t)return;$('analysisResult').textContent=`В тексте ${t.split(/\s+/).length} слов и ${t.length} символов. Проверь последовательность действий, ясность реплик и соответствие характера карточке. Это базовая проверка без ИИ.`}
 function exportData(){const b=new Blob([JSON.stringify(db,null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='roleroom-backup-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();$('dataMsg').textContent='Копия скачана. Проверь папку «Загрузки».'}
-function importData(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!(d.v>=3)||!['worlds','chars','memories','events'].every(k=>Array.isArray(d[k]))||!d.worlds.length)throw 0;if(!confirm('Заменить все текущие данные копией из файла?'))return;d.rels=d.rels||[];d.chats=d.chats||{};d.prompt=d.prompt||'';if(!d.worlds.some(w=>w.id===d.active))d.active=d.worlds[0].id;db=d;save();refresh();$('promptText').value=db.prompt;$('dataMsg').textContent='Данные восстановлены.'}catch{$('dataMsg').textContent='Это не файл копии RoleRoom 0.3.'}inp.value=''};r.readAsText(f)}
-refresh();$('promptText').value=db.prompt;
+function importData(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!(d.v>=3)||!['worlds','chars','memories','events'].every(k=>Array.isArray(d[k]))||!d.worlds.length)throw 0;if(!confirm('Заменить все текущие данные копией из файла?'))return;d.rels=d.rels||[];d.chats=d.chats||{};d.prompt=d.prompt||'';d.ai=d.ai||db.ai;if(!d.worlds.some(w=>w.id===d.active))d.active=d.worlds[0].id;db=d;save();refresh();$('promptText').value=db.prompt;$('aiOn').checked=db.ai.on;$('aiUrl').value=db.ai.url;$('dataMsg').textContent='Данные восстановлены.'}catch{$('dataMsg').textContent='Это не файл копии RoleRoom 0.3.'}inp.value=''};r.readAsText(f)}
+refresh();$('promptText').value=db.prompt;$('aiOn').checked=db.ai.on;$('aiUrl').value=db.ai.url;
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 </script>
 </body></html>
